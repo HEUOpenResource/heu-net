@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<title>校园访问 · HEU VPN</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f7fa;color:#142e48;font:16px/1.6 system-ui,"Noto Sans CJK SC",sans-serif}
+main{width:min(920px,91vw);padding:48px 0}
+header{position:relative;background:#103857;color:#fff;overflow:hidden;border-radius:22px;padding:40px 42px;margin:0 0 24px}
+header svg{position:absolute;right:0;bottom:0;width:43%;max-height:100%;pointer-events:none}
+header div{position:relative;max-width:68%}
+small{font:600 13px/1.5 system-ui;letter-spacing:.1em;color:#aee5eb}
+h1{font-size:clamp(28px,5vw,40px);line-height:1.35;margin:18px 0 8px;letter-spacing:.04em}
+p{margin:0}header p{color:#deedf8;font-size:15px}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+a{background:#fff;border:1px solid #dbe4eb;padding:23px 22px;border-radius:16px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;text-decoration:none;color:inherit}
+a svg{height:26px;width:26px;stroke:#12717a;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;fill:none;margin-bottom:8px}
+a::after{content:"↗";color:#607c92;grid-area:1/2;align-self:start}
+a:hover,a:focus-visible{border-color:#31818b;background:#faffff;box-shadow:0 5px 15px #122b4110}
+a:focus-visible{outline:2px solid #167881;outline-offset:2px}
+b,span{grid-column:1/-1}b{font-size:18px;font-weight:600}span{font:14px/1.45 ui-monospace,monospace;color:#49657b}
+footer{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:#51687b;font-size:14px;margin:24px 4px 0}
+@media(max-width:750px){nav{grid-template-columns:1fr 1fr}header{padding:28px}header svg{opacity:.45}header div{max-width:90%}}
+@media(max-width:470px){main{padding:18px 0}nav{grid-template-columns:1fr;gap:8px}a{padding:14px 18px;grid-template-columns:auto 1fr auto;column-gap:16px;row-gap:1px}a svg{grid-area:1/1/3/2;margin:0}a::after{grid-area:1/3}b,span{grid-column:2}header div{max-width:100%}header svg{display:none}footer{gap:5px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<svg viewBox="0 0 390 242" aria-hidden="true" fill="none" stroke="#68c6d1" stroke-width="1.5">
+<circle cx="262" cy="114" r="92" opacity=".25"/><circle cx="262" cy="114" r="78" opacity=".3"/>
+<path d="M175 189l34-9 31 4 7-104h29l10 110 28-7 36 16M237 80h49m-43-5V58h37v17m-42-17 24-15 23 15M262 42V30m-3 33v11M257 99h8m-10 22h9m-12 23h11m-13 23h11" stroke="#b2e5eb" stroke-width="2"/>
+<path fill="#6bd5d7" stroke="none" d="M244 63L58 47 98 100 244 72Z" opacity=".14"/>
+<path d="M142 121q11-8 20 0 8-8 18-4m140-18q8-6 14 0 9-10 23-6"/>
+<path d="M6 210q52-24 100-8t94 2 90 1 100-9M32 224q46-21 99-4t91 0 86 2 98-7M97 240q44-13 71-2t75-4 87 6 90-11"/>
+</svg>
+<div><small>HEU VPN　/　非官方 Linux 启动器</small><h1>校园访问</h1>
+<p>选择常用服务，或在地址栏输入其他 hrbeu.edu.cn 校内网址。</p></div>
+</header>
+<nav aria-label="常用校园服务">
+<a href="https://one.hrbeu.edu.cn/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/></svg><b>网上办事中心</b><span>one.hrbeu.edu.cn</span></a>
+<a href="https://ehome.hrbeu.edu.cn/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10l10-8 10 8m-17-1v12h14V9m-9 12v-8h4v8"/></svg><b>校园信息门户</b><span>ehome.hrbeu.edu.cn</span></a>
+<a href="https://lib.hrbeu.edu.cn/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6q-5-3-10-2v15q6-1 10 2 4-3 10-2V4q-5-1-10 2v15"/></svg><b>图书馆</b><span>lib.hrbeu.edu.cn</span></a>
+<a href="https://mail.hrbeu.edu.cn/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M3 7l9 7 9-7"/></svg><b>电子邮箱</b><span>mail.hrbeu.edu.cn</span></a>
+<a href="https://ppt.hrbeu.edu.cn/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h20M4 4v12h16V4M12 16v5m-4 0 4-3 4 3M8 12l3-3 2 2 3-3"/></svg><b>PPT 模板</b><span>ppt.hrbeu.edu.cn</span></a>
+<a href="https://www.hrbeu.edu.cn/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9l10-6 10 6H2Zm3 3v6m5-6v6m4-6v6m5-6v6M2 21h20"/></svg><b>学校官网</b><span>www.hrbeu.edu.cn</span></a>
+</nav>
+<footer><p>只有本次打开的独立浏览器使用校园代理。</p><p>关闭全部独立窗口即可断开 VPN。</p></footer>
+</main>
+</body>
+</html>

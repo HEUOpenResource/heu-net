@@ -1,0 +1,18 @@
+Package: heu-vpn-launcher
+Version: {version}
+Architecture: amd64
+Maintainer: WaterWhisperer <164724580+WaterWhisperer@users.noreply.github.com>
+Section: net
+Priority: optional
+Installed-Size: {size}
+Depends: python3 (>= 3.8), curl, ca-certificates, docker.io | docker-ce
+Recommends: x-terminal-emulator
+Suggests: google-chrome-stable | chromium | chromium-browser | microsoft-edge-stable | firefox | firefox-esr
+Description: unofficial campus web launcher for Harbin Engineering University
+ Runs the TopSAP CLI in a local Docker container and opens campus web
+ pages in an isolated browser profile, or via a local proxy. Browser mode
+ requires a graphical desktop. Both modes need Docker, a TUN device and
+ an authorized university account.
+ .
+ TopSAP is not included. On first use, the launcher builds a local image
+ using a pinned third-party archive or a user-supplied vendor package.

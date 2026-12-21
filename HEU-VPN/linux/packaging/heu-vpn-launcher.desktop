@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=HEU VPN (Unofficial)
+Name[zh_CN]=HEU VPN 校园访问（非官方）
+Comment=Open campus websites in a separate browser window
+Comment[zh_CN]=打开独立的校园访问窗口，访问哈尔滨工程大学校内网站
+TryExec=heuvpn
+Exec=heuvpn --desktop
+Terminal=true
+Icon=network-vpn
+Categories=Network;
+Keywords=HEU;TopSAP;VPN;
+Keywords[zh_CN]=HEU;TopSAP;VPN;哈工程;校园网;
+Actions=Doctor;
+
+[Desktop Action Doctor]
+Name=Check local requirements
+Name[zh_CN]=检查本机环境
+Exec=heuvpn --desktop --doctor
