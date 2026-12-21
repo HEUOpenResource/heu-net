@@ -1,0 +1,26 @@
+#!/usr/bin/expect -f
+# Only fill the public gateway and select the advertised password mode.
+# Never accept trust prompts or read credentials from arguments/files.
+set timeout 20
+spawn -noecho ./topvpn login
+expect {
+    "Input your server address" { send -- "heuvpn.hrbeu.edu.cn:27430\r" }
+    timeout { exit 2 }
+    eof { exit 2 }
+}
+expect {
+    -re {1\.Password.*Choose the Login_mode:} { send -- "1\r" }
+    timeout { exit 2 }
+    eof { exit 2 }
+}
+expect {
+    "User:" {
+        if {[lindex $argv 0] eq "check"} {
+            send_user "\r\n"
+            exit 0
+        }
+        interact \003 {exit 130}
+    }
+    timeout { exit 2 }
+    eof { exit 2 }
+}

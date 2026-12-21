@@ -1,0 +1,321 @@
+#!/usr/bin/python3
+"""Run the Linux TopSAP CLI locally and open a temporary campus browser."""
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import signal
+import socket
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+RELEASE = "0.1.0"
+FILES = ("Dockerfile", "login.exp", "start.sh", "tinyproxy.conf", "hosts.allow")
+IMAGE_ID = hashlib.sha256(b"".join((HERE / f).read_bytes() for f in FILES)).hexdigest()[:12]
+IMAGE = "heu-vpn-local:" + IMAGE_ID
+ARCHIVE = ("https://raw.githubusercontent.com/libra146/docker-topsap/"
+           "a0de5fed25bd98fd16cc052403e543a6eaefc02d/TopSAP-3.5.2.36.2-x86_64.deb")
+PACKAGE_HASH = "23ce7da1529aee7dd518866fceed21d1b617185836ee3c5de461ec9d7ed8fb21"
+DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
+CHECK_URL = "https://www.hrbeu.edu.cn/"
+MAX_TUN_MTU = 1280
+BROWSERS = {
+    "chrome": ("google-chrome", "google-chrome-stable"),
+    "chromium": ("chromium", "chromium-browser"),
+    "edge": ("microsoft-edge", "microsoft-edge-stable"),
+    "firefox": ("firefox", "firefox-esr"),
+}
+
+
+def find_browser(choice="auto"):
+    # Use XDG only as a preference, never execute a desktop file's command.
+    order = list(BROWSERS)
+    if choice == "auto":
+        try:
+            default = sp.check_output(["xdg-settings", "get", "default-web-browser"],
+                                      timeout=3, text=True, stderr=sp.DEVNULL).strip().lower()
+        except (OSError, sp.SubprocessError):
+            default = ""
+        order.sort(key=lambda family: family not in default)
+    else:
+        order = [choice]
+    for family in order:
+        for name in BROWSERS[family]:
+            path = shutil.which(name)
+            if path:
+                return path
+    return None
+
+
+def environment_checks():
+    yield platform.system() == "Linux" and platform.machine() == "x86_64", "Linux x86_64"
+    yield os.geteuid() != 0, "普通用户运行（不要用 sudo 启动）"
+    yield Path("/dev/net/tun").is_char_device(), "TUN 设备 /dev/net/tun"
+    yield bool(shutil.which("curl")), "curl"
+    try:
+        version = sp.check_output(DOCKER + ["version", "--format", "{{.Server.Version}}"],
+                                  stderr=sp.DEVNULL, timeout=10, text=True).strip()
+    except (OSError, sp.SubprocessError):
+        version = ""
+    yield bool(version), f"本机 Docker Engine {version}（需有权访问 /var/run/docker.sock）"
+
+
+def doctor(choice="auto"):
+    checks = list(environment_checks())
+    browser = find_browser(choice)
+    checks.append((bool(browser), "浏览器 " + (browser or "Chrome、Chromium、Edge 或 Firefox")))
+    checks.append((bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")), "图形桌面"))
+    for ok, description in checks:
+        print(f"[{'通过' if ok else '缺少'}] {description}")
+    print("仅检查本机环境，未下载、构建或登录。")
+    return all(ok for ok, _ in checks)
+
+
+def stage_package(deb, package):
+    if deb:
+        shutil.copyfile(deb, package)
+    else:
+        print("正在获取第三方存档中的 TopSAP 3.5.2.36.2（约 41 MB），也可用 --deb 指定原包。")
+        result = sp.run(["curl", "-q", "-fsSL", "--proto", "=https", "--connect-timeout",
+                         "15", "--max-time", "300", "--max-filesize", "40964552",
+                         "--output", str(package), ARCHIVE])
+        if result.returncode:
+            raise RuntimeError("下载失败，可用 heuvpn --deb /路径/TopSAP-3.5.2.36.2-x86_64.deb 重试。")
+    digest = hashlib.sha256()
+    with package.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != PACKAGE_HASH:
+        raise RuntimeError("TopSAP 安装包 SHA-256 不匹配，已停止构建。请核对版本和来源。")
+
+
+def prepare(deb):
+    for ok, description in environment_checks():
+        if not ok:
+            raise RuntimeError("请检查" + description + "。可执行 heuvpn --doctor 查看环境。")
+    if not deb and sp.run(DOCKER + ["image", "inspect", IMAGE],
+                          stdout=sp.DEVNULL, stderr=sp.DEVNULL).returncode == 0:
+        return
+    with tempfile.TemporaryDirectory(prefix="heu-build-") as folder:
+        for name in FILES:
+            shutil.copyfile(HERE / name, Path(folder, name))
+        stage_package(deb, Path(folder, "cli.deb"))
+        sp.run(DOCKER + ["build", "-t", IMAGE, folder], check=True)
+
+
+@contextlib.contextmanager
+def session():
+    name = "heu-vpn-" + os.urandom(6).hex()
+    cmd = DOCKER + ["run", "-i", "--rm", "--init", "--pull=never", "--name", name,
+                    "--log-driver=none", "--security-opt=no-new-privileges",
+                    "--cap-add=NET_ADMIN", "--device=/dev/net/tun", "--network=bridge",
+                    "-p", "127.0.0.1::8888", IMAGE]
+    with sp.Popen(cmd, stdin=sp.PIPE) as proc:
+        try:
+            for _ in range(50):
+                if proc.poll() is not None:
+                    raise RuntimeError("TopSAP 服务启动失败。")
+                if sp.run(DOCKER + ["exec", name, "test", "-f", "/tmp/ready"],
+                          stderr=sp.DEVNULL).returncode == 0:
+                    yield name
+                    return
+                time.sleep(0.2)
+            raise RuntimeError("等待容器启动超时。")
+        finally:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=9)
+            except sp.TimeoutExpired:
+                sp.run(DOCKER + ["stop", "-t", "2", name], timeout=10, check=False)
+
+
+def tunnel_ready(name):
+    result = sp.run(DOCKER + ["exec", name, "ip", "-o", "-4", "addr", "show",
+                              "dev", "tun0", "scope", "global"],
+                    stdout=sp.PIPE, stderr=sp.DEVNULL)
+    return result.returncode == 0 and b" inet " in result.stdout
+
+
+def configure_tunnel(name):
+    # On this gateway, curl could load the page at MTU 1500 while Chrome
+    # timed out. Keep any smaller value already negotiated by TopSAP.
+    cmd = DOCKER + ["exec", name]
+    mtu = int(sp.check_output(cmd + ["cat", "/sys/class/net/tun0/mtu"], text=True))
+    if mtu > MAX_TUN_MTU:
+        sp.run(cmd + ["ip", "link", "set", "dev", "tun0", "mtu", str(MAX_TUN_MTU)],
+               check=True)
+        print(f"已将临时容器内的 tun0 MTU 从 {mtu} 调至 {MAX_TUN_MTU}。")
+
+
+def open_proxy(name):
+    addr = sp.check_output(DOCKER + ["port", name, "8888/tcp"], text=True).strip()
+    host, _, port = addr.partition(":")
+    if host != "127.0.0.1" or not port.isdigit():
+        raise RuntimeError("端口未绑定到本机回环地址。")
+    sp.run(DOCKER + ["exec", name, "tinyproxy", "-c", "/tmp/proxy.conf"], check=True)
+    for _ in range(30):
+        try:
+            with socket.create_connection((host, int(port)), timeout=0.3):
+                break
+        except OSError:
+            time.sleep(0.1)
+    else:
+        raise RuntimeError("本机代理启动超时。")
+    return "http://" + addr
+
+
+def probe(proxy, target):
+    # No saved cookies, environment proxy, insecure TLS option or redirects.
+    return sp.run(["curl", "-q", "-sS", "--max-time", "12", "--noproxy", "",
+                   "--proxy", proxy, "--write-out", "\\n%{http_connect} %{http_code}",
+                   target], stdout=sp.PIPE, stderr=sp.PIPE)
+
+
+def check_proxy(proxy):
+    blocked = probe(proxy, "https://example.invalid/")
+    if not blocked.stdout.endswith(b"403 000"):
+        raise RuntimeError("校外域名过滤自检失败。")
+    print("已验证非学校测试域名被拒绝。")
+    result = probe(proxy, CHECK_URL)
+    codes = result.stdout.rpartition(b"\n")[2]
+    if result.returncode or not codes.startswith((b"200 2", b"200 3")):
+        raise RuntimeError("学校官网自检失败，请检查网络和证书。 " +
+                           result.stderr.decode(errors="replace").strip())
+    print("代理可访问学校官网。此检查未建立 VPN 隧道。")
+
+
+def browser_command(browser, proxy, profile):
+    start = profile / "start.html"
+    shutil.copyfile(HERE / "start.html", start)
+    if Path(browser).name in BROWSERS["firefox"]:
+        port = int(proxy.rpartition(":")[2])
+        prefs = {
+            "network.proxy.type": 1,
+            "network.proxy.http": "127.0.0.1", "network.proxy.http_port": port,
+            "network.proxy.ssl": "127.0.0.1", "network.proxy.ssl_port": port,
+            "network.proxy.failover_direct": False,
+            "network.http.http3.enable": False,
+            "network.captive-portal-service.enabled": False,
+            "browser.shell.checkDefaultBrowser": False,
+            "browser.aboutwelcome.enabled": False,
+            "browser.startup.page": 0,
+            "datareporting.policy.dataSubmissionEnabled": False,
+        }
+        (profile / "user.js").write_text("".join(
+            f'user_pref("{key}", {json.dumps(value)});\n' for key, value in prefs.items()
+        ), encoding="utf-8")
+        return [browser, "-no-remote", "-profile", str(profile), "-private-window", start.as_uri()]
+    return [browser, "--user-data-dir=" + str(profile), "--proxy-server=" + proxy,
+            "--incognito", "--no-first-run", "--no-default-browser-check",
+            "--disable-background-mode", "--disable-background-networking",
+            "--disable-quic", "--disable-sync", start.as_uri()]
+
+
+def profile_parent(browser):
+    # Ubuntu snaps have a private /tmp. Use an accessible directory instead.
+    name = Path(browser).name
+    for family in ("firefox", "chromium"):
+        if name in BROWSERS[family] and (Path("/snap") / family / "current").exists():
+            parent = Path.home() / "snap" / family / "common"
+            return parent if parent.is_dir() else Path.home()
+    return None
+
+
+def browse(browser, proxy):
+    with tempfile.TemporaryDirectory(prefix="heu-browser-", dir=profile_parent(browser)) as profile:
+        env = dict(os.environ, XDG_CACHE_HOME=profile + "/cache",
+                   XDG_CONFIG_HOME=profile + "/config", XDG_DATA_HOME=profile + "/data")
+        if Path("/etc/fonts/fonts.conf").is_file():
+            env.setdefault("FONTCONFIG_FILE", "/etc/fonts/fonts.conf")
+            env.setdefault("FONTCONFIG_PATH", "/etc/fonts")
+        sp.run(browser_command(browser, proxy, Path(profile)), env=env, check=True)
+
+
+def run(args):
+    if not args.check and not sys.stdin.isatty():
+        raise RuntimeError("登录需要交互式终端。")
+    if not args.check and not args.proxy_only:
+        browser = find_browser(args.browser)
+        if not browser or not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+            raise RuntimeError("找不到所选浏览器或图形桌面。可使用 --proxy-only。")
+    prepare(args.deb)
+    print("HEU VPN   |   heuvpn.hrbeu.edu.cn:27430   |   TopSAP 3.5.2.36.2", flush=True)
+    if not args.check:
+        print("测试时 curl 曾报告 VPN 网关证书密钥过弱。")
+        print("如遇证书警告，请按 Ctrl+C 退出。账号和密码只在本地 TopSAP 提示下输入。")
+    with session() as name:
+        cmd = DOCKER + ["exec", "-i" if args.check else "-it", name,
+                        "expect", "/opt/heu/login.exp"]
+        login = sp.run(cmd + (["check"] if args.check else []))
+        if login.returncode == 130:
+            raise KeyboardInterrupt
+        if login.returncode:
+            raise RuntimeError("TopSAP 未正常完成登录交互，请核对上面的客户端提示。")
+        if args.check:
+            print("TopSAP 已到达用户名提示，未输入账号，未验证登录。")
+        else:
+            for _ in range(25):
+                if tunnel_ready(name):
+                    break
+                time.sleep(0.4)
+            else:
+                raise RuntimeError("没有检测到 tun0 的 IPv4 地址，尚未建立隧道。请查看上方登录结果。")
+            configure_tunnel(name)
+        proxy = open_proxy(name)
+        if args.check:
+            check_proxy(proxy)
+            return
+        print(f"本次校园网页代理 {proxy}（仅本机，关闭后失效）")
+        if args.proxy_only:
+            input("按回车断开 VPN。")
+            return
+        print("请在新窗口访问校内网站。关闭该窗口后自动断开 VPN。")
+        browse(browser, proxy)
+
+
+def interrupted(*_):
+    raise KeyboardInterrupt
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="HEU VPN 非官方启动器，登录后打开独立的校园访问窗口。")
+    parser.add_argument("--version", action="version", version="%(prog)s " + RELEASE)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--doctor", action="store_true", help="只检查本地运行环境，不构建镜像")
+    group.add_argument("--check", action="store_true", help="做登录前和代理自检，缺少镜像时会构建")
+    group.add_argument("--proxy-only", action="store_true", help="登录后只提供本机校园网页代理，不打开浏览器")
+    parser.add_argument("--browser", choices=["auto", *BROWSERS], default="auto",
+                        help="优先使用支持的系统默认浏览器，也可指定浏览器")
+    parser.add_argument("--deb", type=Path, help="从指定的 TopSAP 3.5.2.36.2 x86_64 原包构建")
+    parser.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.doctor and args.deb:
+        parser.error("--doctor 不接受 --deb 参数")
+    if (args.check or args.proxy_only) and args.browser != "auto":
+        parser.error("--check 和 --proxy-only 不启动浏览器，不能指定 --browser")
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, interrupted)
+    sys.stdout.reconfigure(line_buffering=True)
+    status = 0
+    try:
+        if args.doctor:
+            status = 0 if doctor(args.browser) else 1
+        else:
+            run(args)
+            print("本次自检完成。" if args.check else "本次访问已结束。")
+    except KeyboardInterrupt:
+        sys.exit("\n操作已取消。")
+    except (OSError, RuntimeError, sp.SubprocessError) as err:
+        print(f"HEU VPN 运行失败，{err}", file=sys.stderr)
+        status = 1
+    if args.desktop and sys.stdin.isatty() and (status or args.doctor or args.check):
+        with contextlib.suppress(EOFError, KeyboardInterrupt):
+            input("按回车关闭窗口。")
+    sys.exit(status)

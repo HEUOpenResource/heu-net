@@ -1,0 +1,88 @@
+name: HEU VPN Linux
+
+on:
+  pull_request:
+    paths:
+      - 'HEU-VPN/linux/**'
+      - '.github/workflows/heu-vpn.yml'
+  push:
+    branches: [main]
+    tags: ['heu-vpn-v*']
+    paths:
+      - 'HEU-VPN/linux/**'
+      - '.github/workflows/heu-vpn.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: HEU-VPN/linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /HEU-VPN/linux/
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils shellcheck
+      - name: Run offline tests and build the launcher
+        run: |
+          shellcheck start.sh
+          python3 -B -m unittest -v
+          python3 -B packaging/build.py
+      - name: Verify package, command and release tag
+        run: |
+          cd dist
+          sha256sum --check ./*.deb.sha256
+          test "$(dpkg-deb -f ./*.deb Package)" = heu-vpn-launcher
+          test "$(dpkg-deb -f ./*.deb Architecture)" = amd64
+          version=$(dpkg-deb -f ./*.deb Version)
+          dpkg-deb -x ./*.deb "$RUNNER_TEMP/unpacked"
+          test "$("$RUNNER_TEMP/unpacked/usr/bin/heuvpn" --version)" = "heuvpn $version"
+          test -s "$RUNNER_TEMP/unpacked/usr/lib/heu-vpn-launcher/start.html"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            sha256sum --check ../packaging/verified.sha256
+            test "$GITHUB_REF_NAME" = "heu-vpn-v${version//\~/-}"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heu-vpn-deb
+          path: |
+            HEU-VPN/linux/dist/*.deb
+            HEU-VPN/linux/dist/*.deb.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  release-draft:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/heu-vpn-v')
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: heu-vpn-deb
+          path: dist
+      - name: Stage the tested files for human review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum --check ./*.deb.sha256
+          flags=(--draft --verify-tag --repo "$GITHUB_REPOSITORY")
+          if [[ "$GITHUB_REF_NAME" == *-rc* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" \
+            --title "HEU VPN Linux ${GITHUB_REF_NAME#heu-vpn-v}" \
+            --notes "非官方 amd64 启动器。[安装、使用与证书说明](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/HEU-VPN/linux/README.md)" \
+            ./*.deb ./*.deb.sha256
